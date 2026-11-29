@@ -1,62 +1,47 @@
 # docs
 
-This project uses Quarkus, the Supersonic Subatomic Java Framework.
+Backend Quarkus pour indexer les fichiers d'un répertoire et les associer à des tags.
 
-If you want to learn more about Quarkus, please visit its website: <https://quarkus.io/>.
+## API
 
-## Running the application in dev mode
+- `GET /api/scan` : liste les fichiers non encore indexés.
+- `POST /api/files/index-all` : indexe tous les nouveaux fichiers.
+- `POST /api/files/index` : indexe une liste `{ "relativePaths": ["documents/a.pdf"] }`.
+- `GET /api/files?q=&tag=&extension=&page=&size=` : recherche les fichiers.
+- `GET /api/files/{id}` : consulte une entrée.
+- `PUT /api/files/{id}/tags` : remplace les tags avec `{ "tags": ["facture", "2026"] }`.
+- `DELETE /api/files/{id}` : retire l'entrée de la base, sans supprimer le fichier.
+- `GET /api/files/{id}/open` : sert le fichier pour ouverture ou téléchargement.
+- `GET /api/tags` : liste les tags.
 
-You can run your application in dev mode that enables live coding using:
+La base conserve le chemin relatif, les métadonnées et les tags. Aucun fichier n'est copié ou déplacé. Les fichiers symboliques sont ignorés.
 
-```shell script
-./mvnw quarkus:dev
+## Développement local
+
+Configurer Java 25 et Maven, puis démarrer PostgreSQL séparément. Variables disponibles :
+
+```text
+DB_JDBC_URL=jdbc:postgresql://localhost:5432/docs
+DB_USERNAME=docs
+DB_PASSWORD=docs
+DOCS_DIRECTORY=C:/data/docs
+CORS_ORIGINS=http://localhost:5173
 ```
 
-> **_NOTE:_**  Quarkus now ships with a Dev UI, which is available in dev mode only at <http://localhost:8080/q/dev/>.
+Puis lancer :
 
-## Packaging and running the application
-
-The application can be packaged using:
-
-```shell script
-./mvnw package
+```shell
+mvn quarkus:dev
 ```
 
-It produces the `quarkus-run.jar` file in the `target/quarkus-app/` directory.
-Be aware that it’s not an _über-jar_ as the dependencies are copied into the `target/quarkus-app/lib/` directory.
+Les scripts SQL se trouvent dans `db/init/001-init.sql` et dans `src/main/resources/db/migration/V1__init.sql`.
 
-The application is now runnable using `java -jar target/quarkus-app/quarkus-run.jar`.
+## Podman
 
-If you want to build an _über-jar_, execute the following command:
-
-```shell script
-./mvnw package -Dquarkus.package.jar.type=uber-jar
+```shell
+podman compose up --build
 ```
 
-The application, packaged as an _über-jar_, is now runnable using `java -jar target/*-runner.jar`.
+Le backend est disponible sur `http://localhost:8080`. PostgreSQL est disponible sur `localhost:5432`. Placez les fichiers à indexer dans `test-files/` avant ou après le démarrage.
 
-## Creating a native executable
-
-You can create a native executable using:
-
-```shell script
-./mvnw package -Dnative
-```
-
-Or, if you don't have GraalVM installed, you can run the native executable build in a container using:
-
-```shell script
-./mvnw package -Dnative -Dquarkus.native.container-build=true
-```
-
-You can then execute your native executable with: `./target/docs-1.0.0-SNAPSHOT-runner`
-
-If you want to learn more about building native executables, please consult <https://quarkus.io/guides/maven-tooling>.
-
-## Provided Code
-
-### REST
-
-Easily start your REST Web Services
-
-[Related guide section...](https://quarkus.io/guides/getting-started-reactive#reactive-jax-rs-resources)
+Les données PostgreSQL sont conservées dans le volume `postgres-data`.
