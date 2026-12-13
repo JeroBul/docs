@@ -45,3 +45,23 @@ podman compose up --build
 Le backend est disponible sur `http://localhost:8080`. PostgreSQL est disponible sur `localhost:5432`. Placez les fichiers à indexer dans `test-files/` avant ou après le démarrage.
 
 Les données PostgreSQL sont conservées dans le volume `postgres-data`.
+
+## Interface Vue
+
+L'interface web se trouve dans `frontend/`. Avec le backend démarré sur le port
+8080, lancez le serveur de développement dans un autre terminal :
+
+```shell
+cd frontend
+npm install
+npm run dev
+```
+
+Ouvrez ensuite `http://localhost:5173`. Vite transmet les requêtes `/api` au
+backend sur `http://localhost:8080`. Pour utiliser une autre adresse de backend,
+définissez `API_PROXY_TARGET` avant de lancer Vite.
+
+L'interface permet de rechercher les documents par nom, tag et extension,
+d'ouvrir les fichiers, de modifier leurs tags, de scanner le dossier et
+d'indexer les nouveaux fichiers sélectionnés ou tous à la fois. Retirer un
+document de l'index ne supprime pas le fichier du disque.

@@ -1,0 +1,323 @@
+<script setup lang="ts">
+import { computed, onMounted, ref } from 'vue'
+import { api } from './api'
+import type { FileEntry, ScanItem, Tag } from './types'
+
+const files = ref<FileEntry[]>([])
+const tags = ref<Tag[]>([])
+const newFiles = ref<ScanItem[]>([])
+const query = ref('')
+const selectedTag = ref('')
+const extension = ref('')
+const selectedPaths = ref<string[]>([])
+const editingId = ref<number | null>(null)
+const tagDraft = ref('')
+const loading = ref(false)
+const scanning = ref(false)
+const busyAction = ref('')
+const error = ref('')
+const notice = ref('')
+
+const selectedCount = computed(() => selectedPaths.value.length)
+
+function showError(reason: unknown) {
+  error.value = reason instanceof Error ? reason.message : 'Une erreur inattendue est survenue.'
+  notice.value = ''
+}
+
+async function refreshFiles() {
+  files.value = await api.search({
+    q: query.value.trim(),
+    tag: selectedTag.value,
+    extension: extension.value.trim().replace(/^\./, ''),
+  })
+}
+
+async function refreshTags() {
+  tags.value = await api.tags()
+}
+
+async function loadFiles() {
+  loading.value = true
+  error.value = ''
+  try {
+    await Promise.all([refreshFiles(), refreshTags()])
+  } catch (reason) {
+    showError(reason)
+  } finally {
+    loading.value = false
+  }
+}
+
+async function scanFiles() {
+  scanning.value = true
+  error.value = ''
+  notice.value = ''
+  try {
+    newFiles.value = await api.scan()
+    selectedPaths.value = []
+    notice.value = newFiles.value.length
+      ? `${newFiles.value.length} nouveau${newFiles.value.length > 1 ? 'x' : ''} fichier${newFiles.value.length > 1 ? 's' : ''} trouvé${newFiles.value.length > 1 ? 's' : ''}.`
+      : 'Aucun nouveau fichier à indexer.'
+  } catch (reason) {
+    showError(reason)
+  } finally {
+    scanning.value = false
+  }
+}
+
+function togglePath(path: string) {
+  selectedPaths.value = selectedPaths.value.includes(path)
+    ? selectedPaths.value.filter((item) => item !== path)
+    : [...selectedPaths.value, path]
+}
+
+async function indexSelected() {
+  if (!selectedPaths.value.length) return
+  busyAction.value = 'index'
+  error.value = ''
+  try {
+    const indexed = await api.index(selectedPaths.value)
+    notice.value = `${indexed.length} fichier${indexed.length > 1 ? 's' : ''} indexé${indexed.length > 1 ? 's' : ''}.`
+    newFiles.value = newFiles.value.filter((item) => !selectedPaths.value.includes(item.relativePath))
+    selectedPaths.value = []
+    await loadFiles()
+  } catch (reason) {
+    showError(reason)
+  } finally {
+    busyAction.value = ''
+  }
+}
+
+async function indexEverything() {
+  busyAction.value = 'all'
+  error.value = ''
+  try {
+    const indexed = await api.indexAll()
+    newFiles.value = []
+    selectedPaths.value = []
+    notice.value = indexed.length
+      ? `${indexed.length} fichier${indexed.length > 1 ? 's' : ''} indexé${indexed.length > 1 ? 's' : ''}.`
+      : 'Aucun nouveau fichier à indexer.'
+    await loadFiles()
+  } catch (reason) {
+    showError(reason)
+  } finally {
+    busyAction.value = ''
+  }
+}
+
+function startEditing(file: FileEntry) {
+  editingId.value = file.id
+  tagDraft.value = file.tags.join(', ')
+}
+
+async function saveTags(file: FileEntry) {
+  busyAction.value = `tags-${file.id}`
+  error.value = ''
+  try {
+    const names = [...new Set(tagDraft.value.split(',').map((tag) => tag.trim()).filter(Boolean))]
+    await api.updateTags(file.id, names)
+    editingId.value = null
+    notice.value = 'Tags mis à jour.'
+    await loadFiles()
+  } catch (reason) {
+    showError(reason)
+  } finally {
+    busyAction.value = ''
+  }
+}
+
+async function removeEntry(file: FileEntry) {
+  if (!window.confirm(`Retirer « ${file.name} » de l’index ? Le fichier sur le disque ne sera pas supprimé.`)) return
+  busyAction.value = `remove-${file.id}`
+  error.value = ''
+  try {
+    await api.remove(file.id)
+    notice.value = 'Entrée retirée de l’index ; le fichier est conservé sur le disque.'
+    await loadFiles()
+  } catch (reason) {
+    showError(reason)
+  } finally {
+    busyAction.value = ''
+  }
+}
+
+function formatSize(bytes: number) {
+  if (bytes < 1024) return `${bytes} o`
+  const units = ['Ko', 'Mo', 'Go', 'To']
+  let size = bytes / 1024
+  let unit = 0
+  while (size >= 1024 && unit < units.length - 1) {
+    size /= 1024
+    unit++
+  }
+  return `${new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 1 }).format(size)} ${units[unit]}`
+}
+
+function formatDate(value: string) {
+  return new Intl.DateTimeFormat('fr-FR', { dateStyle: 'medium' }).format(new Date(value))
+}
+
+onMounted(loadFiles)
+</script>
+
+<template>
+  <div class="app-shell">
+    <header class="topbar">
+      <a class="brand" href="#" aria-label="Documents, accueil">
+        <span class="brand-mark" aria-hidden="true">D</span>
+        <span>documents<span class="brand-dot">.</span></span>
+      </a>
+      <span class="connection"><span class="connection-dot"></span>Bibliothèque locale</span>
+    </header>
+
+    <main>
+      <section class="intro">
+        <div>
+          <p class="eyebrow">VOTRE ESPACE DOCUMENTAIRE</p>
+          <h1>Tous vos documents,<br /><span>à portée de main.</span></h1>
+          <p class="intro-copy">Retrouvez, classez et ouvrez les fichiers de votre bibliothèque.</p>
+        </div>
+        <div class="intro-art" aria-hidden="true">
+          <span class="art-sheet sheet-back"></span>
+          <span class="art-sheet sheet-front"><i></i><i></i><i></i></span>
+          <span class="art-sparkle">✳</span>
+        </div>
+      </section>
+
+      <div v-if="error" class="alert alert-error" role="alert">
+        <span>{{ error }}</span>
+        <button class="alert-close" aria-label="Fermer" @click="error = ''">×</button>
+      </div>
+      <div v-if="notice" class="alert alert-success" role="status">
+        <span>{{ notice }}</span>
+        <button class="alert-close" aria-label="Fermer" @click="notice = ''">×</button>
+      </div>
+
+      <section class="library-panel">
+        <div class="panel-heading">
+          <div>
+            <p class="eyebrow">BIBLIOTHÈQUE</p>
+            <h2>Vos fichiers <span class="count">{{ files.length }}</span></h2>
+          </div>
+          <button class="button button-outline" :disabled="scanning" @click="scanFiles">
+            <span class="button-icon">⌕</span>
+            {{ scanning ? 'Analyse…' : 'Scanner le dossier' }}
+          </button>
+        </div>
+
+        <form class="filters" @submit.prevent="loadFiles">
+          <label class="search-field">
+            <span class="search-icon" aria-hidden="true"></span>
+            <input v-model="query" type="search" placeholder="Rechercher un document…" />
+          </label>
+          <label class="select-wrap">
+            <span class="sr-only">Filtrer par tag</span>
+            <select v-model="selectedTag">
+              <option value="">Tous les tags</option>
+              <option v-for="tag in tags" :key="tag.id" :value="tag.name">{{ tag.name }}</option>
+            </select>
+          </label>
+          <label class="extension-field">
+            <span class="sr-only">Filtrer par extension</span>
+            <span aria-hidden="true">.</span>
+            <input v-model="extension" placeholder="pdf" />
+          </label>
+          <button class="button button-dark" type="submit" :disabled="loading">Rechercher</button>
+        </form>
+
+        <div class="results-bar">
+          <span>{{ loading ? 'Chargement…' : `${files.length} résultat${files.length > 1 ? 's' : ''}` }}</span>
+          <span v-if="files.length === 100" class="results-hint">Affichage limité aux 100 premiers résultats</span>
+        </div>
+
+        <div v-if="!loading && files.length" class="file-list">
+          <article v-for="file in files" :key="file.id" class="file-card">
+            <div class="file-icon" :class="`file-${file.extension || 'other'}`">
+              <span>{{ file.extension ? file.extension.slice(0, 4) : 'FILE' }}</span>
+            </div>
+            <div class="file-info">
+              <h3 :title="file.name">{{ file.name }}</h3>
+              <p class="file-path" :title="file.relativePath">{{ file.relativePath }}</p>
+              <div class="file-meta">
+                <span>{{ formatSize(file.sizeBytes) }}</span>
+                <span class="meta-separator">·</span>
+                <span>{{ formatDate(file.modifiedAt) }}</span>
+              </div>
+              <div v-if="editingId === file.id" class="tag-editor">
+                <label :for="`tags-${file.id}`">Tags séparés par des virgules</label>
+                <div class="tag-editor-controls">
+                  <input :id="`tags-${file.id}`" v-model="tagDraft" placeholder="ex. facture, 2026" @keydown.enter.prevent="saveTags(file)" />
+                  <button class="button button-dark button-small" :disabled="busyAction === `tags-${file.id}`" @click="saveTags(file)">Enregistrer</button>
+                  <button class="text-button" @click="editingId = null">Annuler</button>
+                </div>
+              </div>
+              <div v-else class="tag-row">
+                <span v-for="tag in file.tags" :key="tag" class="tag-chip">{{ tag }}</span>
+                <span v-if="!file.tags.length" class="no-tags">Aucun tag</span>
+              </div>
+            </div>
+            <div class="file-actions">
+              <a class="icon-button" :href="file.openUrl" target="_blank" rel="noopener noreferrer" :aria-label="`Ouvrir ${file.name}`" title="Ouvrir le fichier">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3h7v7M10 14 21 3M19 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h6" /></svg>
+              </a>
+              <button class="icon-button" :aria-label="`Modifier les tags de ${file.name}`" title="Modifier les tags" @click="startEditing(file)">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L8 18l-4 1 1-4Z" /></svg>
+              </button>
+              <button class="icon-button icon-danger" :aria-label="`Retirer ${file.name} de l’index`" title="Retirer de l’index" :disabled="busyAction === `remove-${file.id}`" @click="removeEntry(file)">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M8 6V4h8v2m3 0-1 14H6L5 6m4 4v6m6-6v6" /></svg>
+              </button>
+            </div>
+          </article>
+        </div>
+        <div v-else-if="!loading" class="empty-state">
+          <div class="empty-icon" aria-hidden="true">⌕</div>
+          <h3>{{ query || selectedTag || extension ? 'Aucun résultat trouvé' : 'Votre bibliothèque est vide' }}</h3>
+          <p>{{ query || selectedTag || extension ? 'Essayez une autre recherche ou retirez certains filtres.' : 'Scannez le dossier pour découvrir les fichiers à indexer.' }}</p>
+          <button v-if="!query && !selectedTag && !extension" class="button button-outline" :disabled="scanning" @click="scanFiles">
+            {{ scanning ? 'Analyse…' : 'Scanner le dossier' }}
+          </button>
+        </div>
+      </section>
+
+      <section class="scan-panel">
+        <div class="scan-heading">
+          <div class="scan-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><path d="M12 16V4m0 0L7 9m5-5 5 5M5 14v5a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-5" /></svg>
+          </div>
+          <div>
+            <h2>Nouveaux fichiers</h2>
+            <p>Les fichiers détectés dans votre dossier ne sont pas encore indexés.</p>
+          </div>
+        </div>
+        <div v-if="newFiles.length" class="new-file-list">
+          <label v-for="file in newFiles" :key="file.relativePath" class="new-file">
+            <input :checked="selectedPaths.includes(file.relativePath)" type="checkbox" @change="togglePath(file.relativePath)" />
+            <span class="new-file-name">{{ file.name }}</span>
+            <span class="new-file-path">{{ file.relativePath }}</span>
+          </label>
+        </div>
+        <div v-else class="scan-empty">{{ scanning ? 'Recherche des fichiers…' : 'Aucun nouveau fichier détecté. Lancez un scan pour vérifier.' }}</div>
+        <div class="scan-footer">
+          <span v-if="newFiles.length">{{ selectedCount }} sélectionné{{ selectedCount > 1 ? 's' : '' }} sur {{ newFiles.length }}</span>
+          <span v-else></span>
+          <div class="scan-actions">
+            <button v-if="newFiles.length" class="text-button" @click="selectedPaths = newFiles.map((file) => file.relativePath)">Tout sélectionner</button>
+            <button class="button button-outline button-small" :disabled="!selectedCount || busyAction !== ''" @click="indexSelected">
+              {{ busyAction === 'index' ? 'Indexation…' : 'Indexer la sélection' }}
+            </button>
+            <button class="button button-green button-small" :disabled="busyAction !== ''" @click="indexEverything">
+              {{ busyAction === 'all' ? 'Indexation…' : 'Tout indexer' }}
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <footer class="footer">
+        <span>Documents organisés simplement.</span>
+        <span>API locale <span class="footer-dot">·</span> Port 8080</span>
+      </footer>
+    </main>
+  </div>
+</template>
