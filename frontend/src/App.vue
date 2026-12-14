@@ -1,13 +1,16 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { api } from './api'
 import type { FileEntry, ScanItem, Tag } from './types'
 
 const files = ref<FileEntry[]>([])
 const tags = ref<Tag[]>([])
 const newFiles = ref<ScanItem[]>([])
-const query = ref('')
-const selectedTag = ref('')
+const selectedSearchTags = ref<string[]>([])
+const searchTagDraft = ref('')
+const relatedTagSuggestions = ref<string[]>([])
+const searchFocused = ref(false)
+const suggestionsLoading = ref(false)
 const extension = ref('')
 const selectedPaths = ref<string[]>([])
 const editingId = ref<number | null>(null)
@@ -20,6 +23,7 @@ const error = ref('')
 const notice = ref('')
 
 const selectedCount = computed(() => selectedPaths.value.length)
+let fileSearchRequestId = 0
 const tagSuggestions = computed(() => {
   const search = tagDraft.value.trim().toLocaleLowerCase()
   if (!search) return []
@@ -41,11 +45,12 @@ function showError(reason: unknown) {
 }
 
 async function refreshFiles() {
-  files.value = await api.search({
-    q: query.value.trim(),
-    tag: selectedTag.value,
+  const requestId = ++fileSearchRequestId
+  const results = await api.search({
+    tags: selectedSearchTags.value,
     extension: extension.value.trim().replace(/^\./, ''),
   })
+  if (requestId === fileSearchRequestId) files.value = results
 }
 
 async function refreshTags() {
@@ -61,6 +66,71 @@ async function loadFiles() {
     showError(reason)
   } finally {
     loading.value = false
+  }
+}
+
+watch(
+  [() => selectedSearchTags.value.join('\0'), extension],
+  () => {
+    loading.value = true
+    error.value = ''
+    refreshFiles()
+      .catch(showError)
+      .finally(() => { loading.value = false })
+  },
+)
+
+let suggestionsTimeout: ReturnType<typeof setTimeout> | undefined
+let suggestionsRequestId = 0
+watch(
+  [searchTagDraft, searchFocused, () => selectedSearchTags.value.join('\0')],
+  ([draft, focused]) => {
+    if (suggestionsTimeout) clearTimeout(suggestionsTimeout)
+    const requestId = ++suggestionsRequestId
+    if (!focused) {
+      relatedTagSuggestions.value = []
+      return
+    }
+
+    suggestionsTimeout = setTimeout(async () => {
+      suggestionsLoading.value = true
+      try {
+        const suggestions = await api.relatedTags(selectedSearchTags.value, draft)
+        if (requestId === suggestionsRequestId) relatedTagSuggestions.value = suggestions
+      } catch (reason) {
+        if (requestId === suggestionsRequestId) showError(reason)
+      } finally {
+        if (requestId === suggestionsRequestId) suggestionsLoading.value = false
+      }
+    }, 150)
+  },
+)
+
+function addSearchTag(tag: string) {
+  if (selectedSearchTags.value.some((selected) => normalizeTag(selected) === normalizeTag(tag))) return
+  selectedSearchTags.value.push(tag)
+  searchTagDraft.value = ''
+}
+
+function removeSearchTag(tag: string) {
+  selectedSearchTags.value = selectedSearchTags.value.filter(
+    (selected) => normalizeTag(selected) !== normalizeTag(tag),
+  )
+}
+
+function handleSearchBlur() {
+  window.setTimeout(() => { searchFocused.value = false }, 150)
+}
+
+function handleSearchKeydown(event: KeyboardEvent) {
+  if (event.key === 'Enter' && relatedTagSuggestions.value.length) {
+    event.preventDefault()
+    addSearchTag(relatedTagSuggestions.value[0])
+  } else if (event.key === 'Backspace' && !searchTagDraft.value && selectedSearchTags.value.length) {
+    selectedSearchTags.value.pop()
+  } else if (event.key === 'Escape') {
+    searchTagDraft.value = ''
+    searchFocused.value = false
   }
 }
 
@@ -246,25 +316,52 @@ onMounted(loadFiles)
           </button>
         </div>
 
-        <form class="filters" @submit.prevent="loadFiles">
+        <div class="filters">
           <label class="search-field">
             <span class="search-icon" aria-hidden="true"></span>
-            <input v-model="query" type="search" placeholder="Rechercher un document…" />
-          </label>
-          <label class="select-wrap">
-            <span class="sr-only">Filtrer par tag</span>
-            <select v-model="selectedTag">
-              <option value="">Tous les tags</option>
-              <option v-for="tag in tags" :key="tag.id" :value="tag.name">{{ tag.name }}</option>
-            </select>
+            <div class="search-tag-picker">
+              <span
+                v-for="(tag, index) in selectedSearchTags"
+                :key="`${normalizeTag(tag)}-${index}`"
+                class="tag-chip tag-chip-editable search-tag-chip"
+              >
+                {{ tag }}
+                <button type="button" :aria-label="`Retirer le filtre ${tag}`" @click="removeSearchTag(tag)">×</button>
+              </span>
+              <input
+                v-model="searchTagDraft"
+                type="search"
+                autocomplete="off"
+                placeholder="Rechercher par tag…"
+                @focus="searchFocused = true"
+                @blur="handleSearchBlur"
+                @keydown="handleSearchKeydown"
+              />
+              <div v-if="searchFocused && (searchTagDraft.trim() || selectedSearchTags.length)" class="tag-suggestions search-suggestions" role="listbox" aria-label="Tags associés">
+                <span v-if="suggestionsLoading" class="suggestion-empty">Recherche des tags associés…</span>
+                <button
+                  v-for="suggestion in relatedTagSuggestions"
+                  :key="suggestion"
+                  type="button"
+                  role="option"
+                  class="tag-suggestion"
+                  @mousedown.prevent="addSearchTag(suggestion)"
+                >
+                  <span class="suggestion-plus">+</span>{{ suggestion }}
+                  <span class="suggestion-hint">{{ selectedSearchTags.length ? 'Tag associé' : 'Tag existant' }}</span>
+                </button>
+                <span v-if="!suggestionsLoading && !relatedTagSuggestions.length" class="suggestion-empty">
+                  {{ selectedSearchTags.length ? 'Aucun autre tag associé' : 'Aucun tag correspondant' }}
+                </span>
+              </div>
+            </div>
           </label>
           <label class="extension-field">
             <span class="sr-only">Filtrer par extension</span>
             <span aria-hidden="true">.</span>
             <input v-model="extension" placeholder="pdf" />
           </label>
-          <button class="button button-dark" type="submit" :disabled="loading">Rechercher</button>
-        </form>
+        </div>
 
         <div class="results-bar">
           <span>{{ loading ? 'Chargement…' : `${files.length} résultat${files.length > 1 ? 's' : ''}` }}</span>
@@ -344,9 +441,9 @@ onMounted(loadFiles)
         </div>
         <div v-else-if="!loading" class="empty-state">
           <div class="empty-icon" aria-hidden="true">⌕</div>
-          <h3>{{ query || selectedTag || extension ? 'Aucun résultat trouvé' : 'Votre bibliothèque est vide' }}</h3>
-          <p>{{ query || selectedTag || extension ? 'Essayez une autre recherche ou retirez certains filtres.' : 'Scannez le dossier pour découvrir les fichiers à indexer.' }}</p>
-          <button v-if="!query && !selectedTag && !extension" class="button button-outline" :disabled="scanning" @click="scanFiles">
+          <h3>{{ selectedSearchTags.length || extension ? 'Aucun résultat trouvé' : 'Votre bibliothèque est vide' }}</h3>
+          <p>{{ selectedSearchTags.length || extension ? 'Essayez d’autres tags ou retirez certains filtres.' : 'Scannez le dossier pour découvrir les fichiers à indexer.' }}</p>
+          <button v-if="!selectedSearchTags.length && !extension" class="button button-outline" :disabled="scanning" @click="scanFiles">
             {{ scanning ? 'Analyse…' : 'Scanner le dossier' }}
           </button>
         </div>

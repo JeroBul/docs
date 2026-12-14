@@ -12,12 +12,14 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.Comparator;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.LinkedHashSet;
 import java.util.stream.Stream;
 
 @ApplicationScoped
@@ -121,20 +123,14 @@ public class FileService {
         }
     }
 
-    public List<FileEntry> search(String query, String tag, String extension, int page, int size) {
+    public List<FileEntry> search(String query, List<String> tags, String extension, int page, int size) {
         String normalizedQuery = query == null ? "" : query.trim().toLowerCase(Locale.ROOT);
-        String normalizedTag = tag == null ? "" : normalizeTag(tag);
+        List<String> normalizedTags = normalizeTags(tags);
         String normalizedExtension = extension == null ? "" : extension.trim().toLowerCase(Locale.ROOT).replace(".", "");
 
         Map<String, Object> parameters = new HashMap<>();
-        StringBuilder hql = new StringBuilder();
-        if (!normalizedTag.isEmpty()) {
-            hql.append("select distinct f from FileEntry f join f.tags t ");
-            hql.append("where lower(t.name) = :tag ");
-            parameters.put("tag", normalizedTag);
-        } else {
-            hql.append("from FileEntry f where 1 = 1 ");
-        }
+        StringBuilder hql = new StringBuilder("from FileEntry f where 1 = 1 ");
+        appendTagFilters(hql, parameters, normalizedTags);
         if (!normalizedQuery.isEmpty()) {
             hql.append("and lower(f.name) like :query ");
             parameters.put("query", "%" + normalizedQuery + "%");
@@ -143,7 +139,7 @@ public class FileService {
             hql.append("and lower(f.extension) = :extension ");
             parameters.put("extension", normalizedExtension);
         }
-        if (normalizedQuery.isEmpty() && normalizedTag.isEmpty() && normalizedExtension.isEmpty()) {
+        if (normalizedQuery.isEmpty() && normalizedTags.isEmpty() && normalizedExtension.isEmpty()) {
             return FileEntry.findAll()
                 .page(Math.max(0, page), Math.max(1, size))
                 .list();
@@ -151,6 +147,64 @@ public class FileService {
         return FileEntry.find(hql.toString(), parameters)
             .page(Math.max(0, page), Math.max(1, size))
             .list();
+    }
+
+    public List<String> relatedTags(List<String> selectedTags, String prefix) {
+        List<String> normalizedTags = normalizeTags(selectedTags);
+        String normalizedPrefix = prefix == null ? "" : normalizeTag(prefix);
+        Map<String, Object> fileParameters = new HashMap<>();
+        List<?> matchingFileIds = List.of();
+
+        if (!normalizedTags.isEmpty()) {
+            StringBuilder fileQuery = new StringBuilder("select f.id from FileEntry f where 1 = 1 ");
+            appendTagFilters(fileQuery, fileParameters, normalizedTags);
+            matchingFileIds = FileEntry.find(fileQuery.toString(), fileParameters).list();
+            if (matchingFileIds.isEmpty()) {
+                return List.of();
+            }
+        }
+
+        Map<String, Object> tagParameters = new HashMap<>();
+        StringBuilder tagQuery = new StringBuilder("select distinct t from Tag t ");
+        if (!normalizedTags.isEmpty()) {
+            tagQuery.append("where exists (select f.id from FileEntry f join f.tags fileTag ")
+                .append("where f.id in :fileIds and fileTag = t) ");
+            tagParameters.put("fileIds", matchingFileIds);
+        }
+        if (!normalizedPrefix.isEmpty()) {
+            tagQuery.append(normalizedTags.isEmpty() ? "where " : "and ")
+                .append("lower(t.name) like :prefix ");
+            tagParameters.put("prefix", "%" + normalizedPrefix + "%");
+        }
+
+        List<Tag> related = tagParameters.isEmpty()
+            ? Tag.find("order by name").list()
+            : Tag.find(tagQuery.append("order by lower(t.name)").toString(), tagParameters).list();
+        Set<String> selected = Set.copyOf(normalizedTags);
+        return related.stream()
+            .map(tag -> tag.name)
+            .filter(name -> !selected.contains(name))
+            .toList();
+    }
+
+    private void appendTagFilters(StringBuilder hql, Map<String, Object> parameters, List<String> tags) {
+        for (int index = 0; index < tags.size(); index++) {
+            String parameter = "tag" + index;
+            hql.append("and exists (select matchedTag.id from FileEntry matched ")
+                .append("join matched.tags matchedTag where matched = f ")
+                .append("and lower(matchedTag.name) = :").append(parameter).append(") ");
+            parameters.put(parameter, tags.get(index));
+        }
+    }
+
+    private List<String> normalizeTags(List<String> tags) {
+        if (tags == null || tags.isEmpty()) {
+            return List.of();
+        }
+        return new ArrayList<>(tags.stream()
+            .map(this::normalizeTag)
+            .filter(name -> !name.isBlank())
+            .collect(LinkedHashSet::new, LinkedHashSet::add, LinkedHashSet::addAll));
     }
 
     public Path resolveOpenPath(FileEntry file) throws IOException {

@@ -7,12 +7,13 @@ Backend Quarkus pour indexer les fichiers d'un répertoire et les associer à de
 - `GET /api/scan` : liste les fichiers non encore indexés.
 - `POST /api/files/index-all` : indexe tous les nouveaux fichiers.
 - `POST /api/files/index` : indexe une liste `{ "relativePaths": ["documents/a.pdf"] }`.
-- `GET /api/files?q=&tag=&extension=&page=&size=` : recherche les fichiers.
+- `GET /api/files?tag=facture&tag=energie&extension=&page=&size=` : recherche les fichiers correspondant à tous les tags sélectionnés.
 - `GET /api/files/{id}` : consulte une entrée.
 - `PUT /api/files/{id}/tags` : remplace les tags avec `{ "tags": ["facture", "2026"] }`.
 - `DELETE /api/files/{id}` : retire l'entrée de la base, sans supprimer le fichier.
 - `GET /api/files/{id}/open` : sert le fichier pour ouverture ou téléchargement.
 - `GET /api/tags` : liste les tags.
+- `GET /api/tags/related?selected=facture&selected=energie&q=ga` : suggère les tags présents sur les fichiers associés à tous les tags sélectionnés, avec une recherche facultative dans le nom du tag.
 
 La base conserve le chemin relatif, les métadonnées et les tags. Aucun fichier n'est copié ou déplacé. Les fichiers symboliques sont ignorés.
 

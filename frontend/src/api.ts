@@ -19,16 +19,22 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
-  search(params: { q?: string; tag?: string; extension?: string }) {
+  search(params: { tags?: string[]; extension?: string }) {
     const query = new URLSearchParams({ page: '0', size: '100' })
-    if (params.q) query.set('q', params.q)
-    if (params.tag) query.set('tag', params.tag)
+    params.tags?.forEach((tag) => query.append('tag', tag))
     if (params.extension) query.set('extension', params.extension)
     return request<FileEntry[]>(`/api/files?${query}`)
   },
 
   tags() {
     return request<Tag[]>('/api/tags')
+  },
+
+  relatedTags(selected: string[], prefix: string) {
+    const query = new URLSearchParams()
+    selected.forEach((tag) => query.append('selected', tag))
+    if (prefix.trim()) query.set('q', prefix.trim())
+    return request<string[]>(`/api/tags/related?${query}`)
   },
 
   scan() {

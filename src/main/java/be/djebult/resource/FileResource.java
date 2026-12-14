@@ -94,11 +94,11 @@ public class FileResource {
     @jakarta.ws.rs.Path("/files")
     public List<FileEntryDto> search(
         @QueryParam("q") String query,
-        @QueryParam("tag") String tag,
+        @QueryParam("tag") List<String> tags,
         @QueryParam("extension") String extension,
         @QueryParam("page") @jakarta.ws.rs.DefaultValue("0") int page,
         @QueryParam("size") @jakarta.ws.rs.DefaultValue("50") int size) {
-        return fileService.search(query, tag, extension, page, size).stream()
+        return fileService.search(query, tags, extension, page, size).stream()
             .map(FileEntryDto::from)
             .toList();
     }
@@ -141,6 +141,14 @@ public class FileResource {
     @jakarta.ws.rs.Path("/tags")
     public List<TagDto> tags() {
         return Tag.<Tag>findAll().list().stream().map(TagDto::from).toList();
+    }
+
+    @GET
+    @jakarta.ws.rs.Path("/tags/related")
+    public List<String> relatedTags(
+        @QueryParam("selected") List<String> selected,
+        @QueryParam("q") String prefix) {
+        return fileService.relatedTags(selected, prefix);
     }
 
     @GET
