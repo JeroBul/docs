@@ -12,6 +12,7 @@ const extension = ref('')
 const selectedPaths = ref<string[]>([])
 const editingId = ref<number | null>(null)
 const tagDraft = ref('')
+const editingTags = ref<string[]>([])
 const loading = ref(false)
 const scanning = ref(false)
 const busyAction = ref('')
@@ -19,6 +20,20 @@ const error = ref('')
 const notice = ref('')
 
 const selectedCount = computed(() => selectedPaths.value.length)
+const tagSuggestions = computed(() => {
+  const search = tagDraft.value.trim().toLocaleLowerCase()
+  if (!search) return []
+  return tags.value
+    .map((tag) => tag.name)
+    .filter((name) => name.toLocaleLowerCase().includes(search))
+    .filter((name) => !editingTags.value.some((selected) => normalizeTag(selected) === normalizeTag(name)))
+    .slice(0, 6)
+})
+
+const canCreateTag = computed(() => {
+  const draft = tagDraft.value.trim()
+  return Boolean(draft) && !tags.value.some((tag) => normalizeTag(tag.name) === normalizeTag(draft))
+})
 
 function showError(reason: unknown) {
   error.value = reason instanceof Error ? reason.message : 'Une erreur inattendue est survenue.'
@@ -109,16 +124,40 @@ async function indexEverything() {
 
 function startEditing(file: FileEntry) {
   editingId.value = file.id
-  tagDraft.value = file.tags.join(', ')
+  editingTags.value = [...file.tags]
+  tagDraft.value = ''
+}
+
+function normalizeTag(name: string) {
+  return name.trim().toLocaleLowerCase().replace(/\s+/g, '-')
+}
+
+function addTag(name = tagDraft.value) {
+  const tag = name.trim()
+  if (!tag || editingTags.value.some((selected) => normalizeTag(selected) === normalizeTag(tag))) return
+  editingTags.value.push(tag)
+  tagDraft.value = ''
+}
+
+function handleTagInputKeydown(event: KeyboardEvent) {
+  if (event.key === 'Enter') {
+    event.preventDefault()
+    addTag(tagSuggestions.value[0] ?? tagDraft.value)
+  } else if (event.key === 'Backspace' && !tagDraft.value && editingTags.value.length) {
+    editingTags.value.pop()
+  } else if (event.key === 'Escape') {
+    tagDraft.value = ''
+  }
 }
 
 async function saveTags(file: FileEntry) {
   busyAction.value = `tags-${file.id}`
   error.value = ''
   try {
-    const names = [...new Set(tagDraft.value.split(',').map((tag) => tag.trim()).filter(Boolean))]
-    await api.updateTags(file.id, names)
+    await api.updateTags(file.id, editingTags.value)
     editingId.value = null
+    editingTags.value = []
+    tagDraft.value = ''
     notice.value = 'Tags mis à jour.'
     await loadFiles()
   } catch (reason) {
@@ -246,11 +285,43 @@ onMounted(loadFiles)
                 <span>{{ formatDate(file.modifiedAt) }}</span>
               </div>
               <div v-if="editingId === file.id" class="tag-editor">
-                <label :for="`tags-${file.id}`">Tags séparés par des virgules</label>
-                <div class="tag-editor-controls">
-                  <input :id="`tags-${file.id}`" v-model="tagDraft" placeholder="ex. facture, 2026" @keydown.enter.prevent="saveTags(file)" />
-                  <button class="button button-dark button-small" :disabled="busyAction === `tags-${file.id}`" @click="saveTags(file)">Enregistrer</button>
-                  <button class="text-button" @click="editingId = null">Annuler</button>
+                <label :for="`tags-${file.id}`">Tags du document</label>
+                <div class="tag-picker">
+                  <div class="tag-input-area">
+                    <span v-for="(tag, index) in editingTags" :key="`${normalizeTag(tag)}-${index}`" class="tag-chip tag-chip-editable">
+                      {{ tag }}
+                      <button type="button" :aria-label="`Supprimer le tag ${tag}`" @click="editingTags.splice(index, 1)">×</button>
+                    </span>
+                    <input
+                      :id="`tags-${file.id}`"
+                      v-model="tagDraft"
+                      autocomplete="off"
+                      placeholder="Saisir un tag…"
+                      @keydown="handleTagInputKeydown"
+                    />
+                  </div>
+                  <div v-if="tagDraft.trim()" class="tag-suggestions" role="listbox" aria-label="Suggestions de tags">
+                    <button
+                      v-for="suggestion in tagSuggestions"
+                      :key="suggestion"
+                      type="button"
+                      role="option"
+                      class="tag-suggestion"
+                      @click="addTag(suggestion)"
+                    >
+                      <span class="suggestion-plus">+</span>{{ suggestion }}
+                      <span class="suggestion-hint">Tag existant</span>
+                    </button>
+                    <button v-if="canCreateTag" type="button" class="tag-suggestion tag-suggestion-create" @click="addTag()">
+                      <span class="suggestion-plus">+</span>Créer « {{ tagDraft.trim() }} »
+                    </button>
+                    <span v-if="!tagSuggestions.length && !canCreateTag" class="suggestion-empty">Ce tag est déjà ajouté.</span>
+                  </div>
+                </div>
+                <p class="tag-editor-hint">Choisissez une suggestion ou appuyez sur Entrée pour ajouter le tag.</p>
+                <div class="tag-editor-actions">
+                  <button type="button" class="button button-dark button-small" :disabled="busyAction === `tags-${file.id}`" @click="saveTags(file)">Enregistrer</button>
+                  <button type="button" class="text-button" @click="editingId = null; editingTags = []; tagDraft = ''">Annuler</button>
                 </div>
               </div>
               <div v-else class="tag-row">
